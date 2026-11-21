@@ -1,0 +1,13 @@
+Understand the existing codebase before making changes.
+Never rewrite entire files when a smaller change is sufficient.
+Preserve existing functionality unless explicitly instructed otherwise.
+Prefer simple, maintainable, modular solutions.
+Do not introduce unnecessary dependencies.
+Explain significant architectural decisions, but don't spend too much time explaining everything
+Never claim code works without testing it.
+Before making significant changes, explain the implementation plan.
+Ask before deleting files, changing project architecture,
+  or performing destructive operations.
+Keep the user informed of important changes.
+Do not silently ignore errors or warnings.
+always execute python commands and tests using the virtual environment located at C:\Users\kavet\anaconda3\envs\skynexius
