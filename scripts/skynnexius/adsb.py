@@ -162,6 +162,52 @@ def load_trace(path: str | Path) -> list[dict]:
     return rows
 
 
+#: Where the recorded traces live, unless the caller says otherwise.
+TRACE_FOLDER = Path(__file__).resolve().parents[1] / 'data' / 'adsb'
+
+
+def describe_trace(path: str | Path) -> dict:
+    """Summarise a trace file for the portal's data browser.
+
+    Returns the file name, the number of rows and aircraft, the length of the
+    recording and the callsigns it contains. Cheap enough to call on every
+    refresh: the files are small (a few hundred rows).
+    """
+    file_path = Path(path)
+    rows = load_trace(file_path)
+    callsigns = sorted({row.get('callsign') or row.get('icao24') or ''
+                        for row in rows})
+    times = [float(row['time_s']) for row in rows if row.get('time_s')]
+    duration = (max(times) - min(times)) if times else 0.0
+    return {
+        'path': str(file_path),
+        'name': file_path.name,
+        'rows': len(rows),
+        'aircraft': len(callsigns),
+        'callsigns': callsigns[:8],
+        'duration_s': round(duration, 1),
+        'size_kb': round(file_path.stat().st_size / 1024, 1),
+        'ok': bool(rows),
+    }
+
+
+def list_traces(folder: str | Path | None = None) -> list[dict]:
+    """Every trace file in ``folder``, summarised and sorted by name."""
+    directory = Path(folder) if folder else TRACE_FOLDER
+    if not directory.is_dir():
+        return []
+    traces = []
+    for file_path in sorted(directory.glob('*.csv')):
+        try:
+            traces.append(describe_trace(file_path))
+        except (OSError, ValueError, KeyError):
+            # A malformed file must not take the whole browser down.
+            traces.append({'path': str(file_path), 'name': file_path.name,
+                           'rows': 0, 'aircraft': 0, 'callsigns': [],
+                           'duration_s': 0.0, 'size_kb': 0.0, 'ok': False})
+    return traces
+
+
 def bbox_around(lat: float, lon: float,
                 radius_nm: float) -> tuple[float, float, float, float]:
     """Bounding box (lat_min, lon_min, lat_max, lon_max) around a point."""

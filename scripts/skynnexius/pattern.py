@@ -217,6 +217,8 @@ class Pilot:
     announced_leg: str = ''
     #: Speed factor of this aircraft relative to the C172 pattern speeds.
     speed_scale: float = 1.0
+    #: Aircraft type, as heard on the radio ("C172", "BE36", ...).
+    aircraft_type: str = ''
     #: True while the aircraft flies back into the pattern after a go-around.
     reentering: bool = False
 
@@ -402,7 +404,8 @@ class PatternSequencer(ArrivalSequencer):
     # ------------------------------------------------------------------
     def join(self, acid: str, eta: float, wake: str = 'M', now: float = 0.0,
              distance_nm: float = 0.0, height_ft: float = 0.0,
-             speed_kt: float = 0.0, speed_scale: float = 1.0) -> int:
+             speed_kt: float = 0.0, speed_scale: float = 1.0,
+             aircraft_type: str = '') -> int:
         """A new aircraft enters the pattern."""
         position = super().join(acid, eta, wake, now, distance_nm, height_ft,
                                 speed_kt)
@@ -410,6 +413,8 @@ class PatternSequencer(ArrivalSequencer):
             if acid not in self.pilots:
                 self.pilots[acid] = Pilot(acid=acid, entry_time=now)
             self.pilots[acid].speed_scale = float(speed_scale)
+            if aircraft_type:
+                self.pilots[acid].aircraft_type = aircraft_type
             self.information.register(acid)
             # The reference for the delay is the time the standard circuit takes
             unimpeded = (now + self.geometry.path_length_nm
@@ -585,7 +590,8 @@ class PatternSequencer(ArrivalSequencer):
             distance = self.geometry.leg_distance(pilot.leg)
             for listener in listeners:
                 self.information.belief(listener).learn(
-                    Contact(acid, pilot.leg, distance, now, RADIO))
+                    Contact(acid, pilot.leg, distance, now, RADIO,
+                            pilot.aircraft_type, self._speed_of(acid)))
 
         # 2. ADS-B In and what the pilot can see out of the window
         for acid in self.pilots:
@@ -594,15 +600,23 @@ class PatternSequencer(ArrivalSequencer):
                 if other == acid:
                     continue
                 distance = self.geometry.runway_distance(other_pilot.point)
+                speed = self._speed_of(other)
                 if self.information.has_adsb(acid, other):
                     belief.learn(Contact(
                         other, other_pilot.leg,
-                        self.information.measured_distance(distance), now, ADSB))
+                        self.information.measured_distance(distance), now, ADSB,
+                        other_pilot.aircraft_type, speed))
                 elif self.information.sees_visually(
                         (other_pilot.point - pilot.point).length, traffic=True):
                     belief.learn(Contact(
                         other, other_pilot.leg,
-                        self.information.measured_distance(distance), now, VISUAL))
+                        self.information.measured_distance(distance), now, VISUAL,
+                        other_pilot.aircraft_type, speed))
+
+    def _speed_of(self, acid: str) -> float | None:
+        """Groundspeed of an aircraft in the queue, when it is known."""
+        arrival = next((item for item in self.queue if item.acid == acid), None)
+        return None if arrival is None else arrival.speed_kt
 
     def _count_conflicts(self, now: float) -> None:
         """Real spacing conflicts on final, counted per new pair."""
@@ -704,14 +718,30 @@ class PatternSequencer(ArrivalSequencer):
         state.update({
             'algorithm': 'RULES',
             'pattern': [{'acid': acid, 'leg': pilot.leg,
+                         'type': pilot.aircraft_type,
+                         'distance_nm': round(
+                             self.geometry.runway_distance(pilot.point), 2),
                          'extends': pilot.extended, 'orbits': pilot.orbits,
                          'go_arounds': pilot.go_arounds}
                         for acid, pilot in self.pilots.items()],
             'audit': self.audit[-12:],
             'rules': self.engine.describe(),
             'information': self.information.describe(),
+            # Condition B: what the pilots were told, and what each of them
+            # believes right now. The portal needs both for the modes tab.
+            'advisor_enabled': self.advisor_enabled,
+            'advisories': [advisory.as_dict()
+                           for advisory in self.advisories[-12:]],
+            'beliefs': self._beliefs(now),
         })
         return state
+
+    def _beliefs(self, now: float) -> dict[str, list[dict]]:
+        """Each pilot's current picture, for the staff and pilot views."""
+        decay = self.information.params.belief_decay_s
+        return {acid: [contact.as_dict(now)
+                       for contact in belief.active(now, decay)]
+                for acid, belief in self.information.beliefs.items()}
 
     def clear(self) -> None:
         """Reset the pattern, the pilots and the statistics."""

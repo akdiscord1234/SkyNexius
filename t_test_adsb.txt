@@ -1,0 +1,17 @@
+PASS  state decoded 
+PASS  latitude/longitude 
+PASS  altitude converted to feet -> 3375 ft
+PASS  speed converted to knots -> 244.0 kt
+PASS  track kept 
+PASS  invalid state ignored 
+PASS  NaN state ignored 
+PASS  trace round trip -> 3 rows
+PASS  time column parsed 
+PASS  values parsed as floats 
+PASS  header written 
+PASS  demand keeps only valid arrivals -> ['IN1']
+PASS  demand keeps the first sighting 
+PASS  bounding box around the airport 
+PASS  bounding box size 
+
+ADS-B CHECKS PASSED

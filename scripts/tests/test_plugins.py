@@ -1,6 +1,6 @@
 """Integration test: the SkyNexius plugins inside a detached BlueSky node.
 
-Run from the repository root with:  python scripts/FCFS/tests/test_plugins.py
+Run from the repository root with:  python scripts/tests/test_plugins.py
 """
 import math
 import sys
@@ -19,6 +19,8 @@ bs.init(mode='sim', detached=True, workdir=str(VERSION_ROOT))
 from bluesky.core.plugin import Plugin       # noqa: E402
 from bluesky.stack.cmdparser import Command  # noqa: E402
 
+from scripts.skynnexius import config as cfg  # noqa: E402
+
 ok = True
 
 
@@ -31,16 +33,19 @@ def check(label, cond, detail=''):
 # ------------------------------------------------------------- plugins
 loaded = sorted(Plugin.loaded_plugins)
 for name in ('SKYNEXIUS_WEATHER', 'SKYNEXIUS_RADIO',
-             'SKYNEXIUS_APRON', 'SKYNEXIUS_SEQUENCING'):
+             'SKYNEXIUS_SEQUENCING', 'SKYNEXIUS_ADSB'):
     check(f'plugin {name} loaded', name in loaded, '')
+check('apron plugin is gone', 'SKYNEXIUS_APRON' not in loaded,
+      f'-> {loaded}')
 
-for command in ('WX', 'CTAF', 'ATIS', 'RADIO', 'SPAWN', 'PUSHBACK', 'APPROVE',
-                'VEHICLE', 'APRON', 'JOINQ', 'RELEASE', 'SEQ'):
+for command in ('WX', 'CTAF', 'ATIS', 'RADIO', 'UNICOM', 'JOINQ', 'RELEASE',
+                'SEQ', 'ALGO', 'MODE', 'ADSB'):
     check(f'command {command} registered', command in Command.cmddict)
+for command in ('SPAWN', 'PUSHBACK', 'APPROVE', 'VEHICLE', 'APRON'):
+    check(f'command {command} removed', command not in Command.cmddict)
 
 weather = Plugin.loaded_plugins['SKYNEXIUS_WEATHER'].imp.weather_layer
 radio = Plugin.loaded_plugins['SKYNEXIUS_RADIO'].imp.radio_layer
-apron = Plugin.loaded_plugins['SKYNEXIUS_APRON'].imp.apron_layer
 fcfs = Plugin.loaded_plugins['SKYNEXIUS_SEQUENCING'].imp.sequencing_layer
 
 # ------------------------------------------------------------- weather
@@ -65,29 +70,21 @@ check('transmission logged', len(radio.radio.log) >= 2)
 check('ATIS broadcasts', Command.cmddict['ATIS']('')[0])
 check('channel routing', 'GND' in Command.cmddict['CTAF']('GND test')[1])
 
-# --------------------------------------------------------------- apron
-success, message = Command.cmddict['SPAWN']('A01')
-check('SPAWN accepted', success, f'-> {message}')
-check('aircraft created', 'SKY01' in bs.traf.id, f'-> {list(bs.traf.id)}')
-check('stand occupied', apron.apron.stands['A01'].occupant == 'SKY01')
-check('no NaN in traffic state',
-      not any(math.isnan(value) for value in
-              (bs.traf.tas[0], bs.traf.cas[0], bs.traf.alt[0])))
-
-check('PUSHBACK accepted', Command.cmddict['PUSHBACK']('SKY01')[0])
-check('pushback queued', apron.apron.pushback_queue() == ['SKY01'])
-check('vehicle dispatch', Command.cmddict['VEHICLE']('FUEL A01')[0])
-check('APPROVE accepted', Command.cmddict['APPROVE']('SKY01')[0])
-check('pushback running', 'SKY01' in apron.apron.pushing)
-
-# Run 120 simulated seconds: the pushback completes and a taxi call follows
-for _ in range(2402):
-    bs.sim.step()
-check('pushback completed', not apron.apron.pushing)
-check('stand vacated', apron.apron.stands['A01'].occupant == '')
-check('taxi call transmitted', any(tx.kind == 'taxi' for tx in radio.radio.log))
-check('simulation running', bs.sim.state == bs.OP and bs.sim.simt > 100,
-      f'-> t={bs.sim.simt:.1f}s')
+# ----------------------------------------------------- operating modes
+success, message = Command.cmddict['MODE']('STAFF')
+check('MODE STAFF accepted', success, f'-> {message}')
+check('staff mode disables advisories', cfg.ADVISOR_ENABLED is False)
+success, message = Command.cmddict['MODE']('PILOT')
+check('MODE PILOT accepted', success, f'-> {message}')
+check('pilot mode enables advisories', cfg.ADVISOR_ENABLED is True)
+check('pilot mode leaves the automated advisory off',
+      cfg.UNICOM_ENABLED is False)
+success, message = Command.cmddict['MODE']('ADVISORY')
+check('MODE ADVISORY accepted', success, f'-> {message}')
+check('advisory mode enables the automated advisory',
+      cfg.UNICOM_ENABLED is True)
+check('MODE rejects an unknown mode', not Command.cmddict['MODE']('TOWER')[0])
+Command.cmddict['MODE']('STAFF')
 
 # ------------------------------------------- fcfs arrival sequencing
 # A new inbound aircraft 20 nm from the runway threshold
@@ -144,10 +141,6 @@ success, message = Command.cmddict['ALGO']('RULES')
 check('ALGO RULES accepted', success, f'-> {message}')
 check('algorithm switched to the pilot model', fcfs.algorithm == 'RULES',
       f'-> {type(fcfs.seq).__name__}')
-existing = bs.traf.id[0] if bs.traf.ntraf else ''
-check('pilot model has no landing clearance',
-      bool(existing) and Command.cmddict['RELEASE'](existing)[0] is False)
-
 geometry = fcfs.seq.geometry
 
 
@@ -167,6 +160,11 @@ def spawn_in_pattern(acid, index):
 
 spawn_in_pattern('PAT1', 0)
 spawn_in_pattern('PAT2', 1)
+
+# At a non-towered field there is no landing clearance to give or withhold
+check('pilot model has no landing clearance',
+      Command.cmddict['RELEASE']('PAT1')[0] is False,
+      f"-> {Command.cmddict['RELEASE']('PAT1')[1]}")
 for _ in range(24000):                        # up to 1200 simulated seconds
     bs.sim.step()
     if fcfs.seq.metrics()['landed'] >= 1:

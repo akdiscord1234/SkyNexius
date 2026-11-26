@@ -128,26 +128,6 @@ AIRPORT_NAME = AIRPORT_DB[DEFAULT_AIRPORT]['name']
 RUNWAYS = runways(DEFAULT_AIRPORT)
 FREQUENCIES = frequencies(DEFAULT_AIRPORT)
 
-#: Apron stands: name -> (north offset, east offset) from the airport
-#: reference point, in nautical miles. Two rows of six stands.
-STAND_OFFSETS = {
-    f'{row}{idx:02d}': (north, 0.25 + 0.07 * (idx - 1))
-    for row, north in (('A', 0.55), ('B', 0.80))
-    for idx in range(1, 7)
-}
-
-#: Ground service vehicle types and their service duration [s].
-SERVICE_VEHICLES = {
-    'TUG': 240.0,
-    'FUEL': 900.0,
-    'CATERING': 600.0,
-    'BAGGAGE': 480.0,
-    'BUS': 300.0,
-}
-
-#: Duration of a pushback manoeuvre [s].
-PUSHBACK_DURATION = 90.0
-
 # --- Arrival sequencing and approach control -------------------------------
 
 #: Default arrival runway of the configured airport (the weather layer may pick
@@ -231,6 +211,42 @@ ADVISOR_ENABLED = False
 
 #: An advisory warns this many seconds before the required spacing is violated.
 ADVISOR_WARN_MARGIN_S = 15.0
+
+# --- Operating modes (staff / pilot / automated advisory) -------------------
+
+#: The operating modes the portal can select. The mode drives the simulation:
+#: STAFF leaves the pilots to themselves (no advisories, no automated UNICOM),
+#: PILOT switches the SkyNexius advisories on for the pilots, and ADVISORY adds
+#: the automated UNICOM that answers a single request on the CTAF.
+MODE_STAFF = 'STAFF'
+MODE_PILOT = 'PILOT'
+MODE_ADVISORY = 'ADVISORY'
+MODES = (MODE_STAFF, MODE_PILOT, MODE_ADVISORY)
+
+#: Operating mode at startup (the portal changes it with the ``MODE`` command).
+OPERATING_MODE = MODE_STAFF
+
+# --- Automated UNICOM advisory (47 CFR 87.219 / 87.213(c)) ------------------
+
+#: Whether the automated UNICOM answers a request on the CTAF. Switched on by
+#: the ADVISORY operating mode; never on in STAFF or PILOT mode.
+UNICOM_ENABLED = False
+
+#: A single automated broadcast must stay well under one minute (87.219).
+UNICOM_MAX_SECONDS = 60.0
+
+#: ... and be brief: this is the hard word limit for one broadcast.
+UNICOM_MAX_WORDS = 100
+
+#: Estimated radio speech rate used to check the duration of a broadcast
+#: [words per second] (about 150 words per minute, a normal CTAF pace).
+UNICOM_WORDS_PER_SECOND = 2.5
+
+#: One automated reply per this interval at most: the frequency is shared.
+UNICOM_RATE_LIMIT_S = 60.0
+
+#: Aircraft reported in one automated broadcast at most.
+UNICOM_MAX_TRAFFIC = 4
 
 # --- Real ADS-B traffic (OpenSky Network) ----------------------------------
 
@@ -333,12 +349,6 @@ def airport_position(navdb, airport: str | None = None) -> tuple[float, float]:
         return float(info['lat']), float(info['lon'])
     raise ValueError(f'Airport {key} is not in the navigation database nor in '
                      f'the project airport table')
-
-
-def stand_position(aptlat: float, aptlon: float, stand: str) -> tuple[float, float]:
-    """Return the (lat, lon) of an apron stand."""
-    north_nm, east_nm = STAND_OFFSETS[stand]
-    return offset_to_latlon(aptlat, aptlon, north_nm, east_nm)
 
 
 def runway_threshold(navdb, airport: str | None = None,

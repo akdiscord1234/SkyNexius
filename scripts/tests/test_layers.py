@@ -1,6 +1,6 @@
 """Checks for the pure-Python SkyNexius layers (no BlueSky needed).
 
-Run from the repository root with:  python scripts/FCFS/tests/test_layers.py
+Run from the repository root with:  python scripts/tests/test_layers.py
 """
 import sys
 from datetime import datetime, timezone
@@ -9,8 +9,8 @@ from pathlib import Path
 VERSION_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(VERSION_ROOT.parent))
 
-from scripts.skynnexius.apron import FREE, PUSHBACK, Apron
-from scripts.skynnexius.config import stand_position
+from scripts.skynnexius import config as cfg
+from scripts.skynnexius import unicom
 from scripts.skynnexius.fcfs import ArrivalSequencer, wake_category
 from scripts.skynnexius.radio import Radio
 from scripts.skynnexius.weather import Weather
@@ -63,25 +63,31 @@ check('pushback on GND', tx.channel == 'GND', f'-> {tx.line()}')
 check('log grows', len(radio.log) == 1)
 check('atis letter A', radio.atis_letter() == 'A')
 
-# ------------------------------------------------------------------ apron
-apron = Apron()
-stand = apron.assign('SNX01')
-check('stand auto assigned', stand == 'A01', f'-> {stand}')
-check('stand occupied', apron.stands['A01'].status == 'OCCUPIED')
-check('free stands', len(apron.free_stands()) == 11)
-check('request pushback', apron.request_pushback('SNX01'))
-check('status requested', apron.stands['A01'].status == 'PUSHBACK_REQUESTED')
-check('approve pushback', apron.approve_pushback('SNX01'))
-check('status pushing', apron.stands['A01'].status == PUSHBACK)
-events = apron.update(100.0)
-check('pushback completes', any(e['kind'] == 'pushback_complete' for e in events))
-check('stand free again', apron.stands['A01'].status == FREE)
-vehicle = apron.dispatch('FUEL', 'A02')
-check('vehicle dispatched', vehicle.vid.startswith('FUE'))
-events = apron.update(1000.0)
-check('vehicle done', any(e['kind'] == 'vehicle_done' for e in events))
-lat, lon = stand_position(39.872, -75.241, 'A01')
-check('stand position north of airport', lat > 39.872, f'-> {lat:.4f},{lon:.4f}')
+# ------------------------------------------------------------------ unicom
+# The automated advisory is informational only, brief, and rate limited.
+traffic = [unicom.TrafficItem('N123', 'BE36', 'FINAL', 4.0),
+           unicom.TrafficItem('N456', 'C172', 'DOWNWIND', 1.0)]
+broadcast = unicom.build_broadcast(traffic, 'N57', '24')
+check('broadcast is informational', 'Bonanza' in broadcast.text
+      and 'Skyhawk' in broadcast.text, f'-> {broadcast.text[:60]}')
+check('broadcast carries no clearance', 'cleared' not in broadcast.text.lower()
+      and 'you are' not in broadcast.text.lower())
+check('broadcast is short', broadcast.seconds < cfg.UNICOM_MAX_SECONDS,
+      f'-> {broadcast.words} words, {broadcast.seconds:.0f} s')
+check('broadcast complies', broadcast.ok, f'-> {broadcast.violations}')
+
+service = unicom.AdvisoryService(enabled=True)
+first = service.request(0.0, traffic, 'N57', '24')
+check('first request answered', first is not None)
+check('second request rate limited', service.request(10.0, traffic, 'N57', '24')
+      is None)
+check('request answered after the interval',
+      service.request(cfg.UNICOM_RATE_LIMIT_S + 1.0, traffic, 'N57', '24')
+      is not None)
+check('directive text is rejected',
+      not unicom.check_compliance('You are number two, follow the Bonanza')['ok'])
+check('disabled service refuses',
+      unicom.AdvisoryService().request(0.0, traffic, 'N57', '24') is None)
 
 # --------------------------------------------------- fcfs (arrivals)
 # Arrival separation at 150 kt: M->H 3 nm = 72 s, H->L 6 nm = 144 s,

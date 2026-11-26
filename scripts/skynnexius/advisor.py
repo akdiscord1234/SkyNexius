@@ -24,13 +24,30 @@ CONFLICT = 'CONFLICT'
 
 @dataclass
 class Advisory:
-    """One advisory message to one aircraft."""
+    """One advisory message to one aircraft.
+
+    ``reason`` carries the *why* the pilot needs: the type and leg of the
+    traffic ahead, how much faster it is, and the predicted gap. That is what
+    turns "you are number two" into an early warning the pilot can act on.
+    """
     acid: str
     kind: str
     rank: int
     gap_s: float | None
     message: str
     t: float = 0.0
+    leader: str | None = None
+    closing_kt: float | None = None
+    reason: str = ''
+
+    def as_dict(self) -> dict:
+        return {'acid': self.acid, 'kind': self.kind, 'rank': self.rank,
+                'gap_s': None if self.gap_s is None else round(self.gap_s, 1),
+                'message': self.message, 't': round(self.t, 1),
+                'leader': self.leader,
+                'closing_kt': (None if self.closing_kt is None
+                               else round(self.closing_kt, 1)),
+                'reason': self.reason}
 
 
 class Advisor:
@@ -56,30 +73,53 @@ class Advisor:
         speed = max(speed_kt, 40.0)
         own_eta = now + own_distance_nm / speed * 3600.0
 
-        traffic: list[tuple[str, float]] = []
+        # Contacts that matter, with their own speed when the belief has one
+        ahead: list[tuple[float, object]] = []
         for contact in belief.active(now, decay_s):
             if contact.acid == acid or contact.distance_nm is None:
                 continue
             if contact.leg not in ('FINAL', 'BASE'):
                 continue
-            traffic.append((contact.acid, now + contact.distance_nm / speed
-                            * 3600.0))
+            contact_speed = max(getattr(contact, 'speed_kt', None) or speed, 40.0)
+            eta = now + contact.distance_nm / contact_speed * 3600.0
+            if eta < own_eta:
+                ahead.append((eta, contact))
+        ahead.sort(key=lambda item: item[0])
 
-        ahead = [(other, eta) for other, eta in traffic if eta < own_eta]
         rank = len(ahead) + 1
-        gap = (own_eta - max(eta for _, eta in ahead)) if ahead else None
+        leader = ahead[0][1] if ahead else None
+        gap = (own_eta - ahead[0][0]) if ahead else None
+
+        closing = None
+        reason = ''
+        if leader is not None:
+            contact_speed = getattr(leader, 'speed_kt', None)
+            if contact_speed is not None:
+                closing = speed - contact_speed
+            kind = getattr(leader, 'aircraft_type', '') or 'traffic'
+            leg = (getattr(leader, 'leg', '') or '').lower()
+            parts = [f'{kind} {leg}'.strip()]
+            if closing is not None:
+                parts.append(f'{closing:.0f} kt faster')
+            if gap is not None:
+                parts.append(f'predicted gap {gap:.0f} s')
+            reason = ', '.join(parts)
 
         self.issued += 1
         if gap is not None and gap < self.min_gap_s + self.warn_margin_s:
             self.conflict_warnings += 1
-            nearest = min(ahead, key=lambda item: own_eta - item[1])
-            return Advisory(acid, CONFLICT, rank, gap,
-                            f'{acid}: predicted {gap:.0f} s behind {nearest[0]}, '
-                            f'number {rank} to land', now)
+            return Advisory(
+                acid, CONFLICT, rank, gap,
+                f'{acid}: predicted {gap:.0f} s behind {leader.acid}, '
+                f'number {rank} to land', now, leader.acid, closing, reason)
 
         self.order_advisories += 1
-        return Advisory(acid, ORDER, rank, gap,
-                        f'{acid}: number {rank} to land', now)
+        message = f'{acid}: number {rank} to land'
+        if leader is not None:
+            message = f'{acid}: predicted number {rank} behind {leader.acid}'
+        return Advisory(acid, ORDER, rank, gap, message, now,
+                        leader.acid if leader is not None else None,
+                        closing, reason)
 
     def describe(self) -> dict:
         return {'issued': self.issued,

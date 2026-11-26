@@ -65,12 +65,29 @@ class InformationParameters:
 
 @dataclass
 class Contact:
-    """What one pilot believes about another aircraft."""
+    """What one pilot believes about another aircraft.
+
+    ``aircraft_type`` and ``speed_kt`` are optional: a radio call may carry the
+    type ("Bonanza on final"), and ADS-B In carries the groundspeed. The
+    advisor uses them to explain *why* an order is at risk, not just what it is.
+    """
     acid: str
     leg: str | None
     distance_nm: float | None
     updated: float
     source: str = RADIO
+    aircraft_type: str = ''
+    speed_kt: float | None = None
+
+    def as_dict(self, now: float = 0.0) -> dict:
+        return {'acid': self.acid, 'leg': self.leg,
+                'distance_nm': (None if self.distance_nm is None
+                                else round(self.distance_nm, 2)),
+                'source': self.source,
+                'aircraft_type': self.aircraft_type,
+                'speed_kt': (None if self.speed_kt is None
+                             else round(self.speed_kt, 1)),
+                'age_s': round(max(0.0, now - self.updated), 1)}
 
 
 @dataclass
@@ -87,7 +104,15 @@ class Belief:
                 and contact.source == RADIO):
             existing.leg = contact.leg      # a call refreshes the leg only
             existing.updated = contact.updated
+            if contact.aircraft_type:
+                existing.aircraft_type = contact.aircraft_type
             return
+        if existing is not None:
+            # Keep what the new report does not carry
+            if not contact.aircraft_type:
+                contact.aircraft_type = existing.aircraft_type
+            if contact.speed_kt is None:
+                contact.speed_kt = existing.speed_kt
         self.contacts[contact.acid] = contact
 
     def active(self, now: float, decay: float) -> list[Contact]:

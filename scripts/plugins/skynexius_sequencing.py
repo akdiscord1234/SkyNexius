@@ -533,8 +533,11 @@ class SequencingLayer(core.Entity):
     @state_publisher(topic='SKY_SEQ', dt=1000)
     def publish(self):
         """Published arrival sequence and metrics, consumed by the portal."""
-        return self.seq.state(float(bs.sim.simt), self.fuel_total,
-                              self.fuel_holding)
+        state = self.seq.state(float(bs.sim.simt), self.fuel_total,
+                               self.fuel_holding)
+        state['mode'] = cfg.OPERATING_MODE
+        state['unicom_enabled'] = bool(cfg.UNICOM_ENABLED)
+        return state
 
     # ------------------------------------------------------------------
     # Stack commands
@@ -676,4 +679,49 @@ class SequencingLayer(core.Entity):
         name = bs.traf.id[acid]
         success, message, _slot = self.seq.release(name, float(bs.sim.simt))
         return success, message
+
+    @stack.command(name='MODE')
+    def mode_cmd(self, name: 'txt' = ''):
+        """MODE: select the operating mode and drive the simulation with it.
+
+        The three modes are the three user roles of the project:
+
+        * STAFF    -- an airport-staff view: awareness without any authority.
+                      No advisories are sent to the pilots and the automated
+                      UNICOM stays off.
+        * PILOT    -- pilots receive the SkyNexius advisories as they fly.
+        * ADVISORY -- pilots receive the advisories *and* the automated UNICOM
+                      answers a single request on the CTAF.
+
+            Arguments:
+            - name: STAFF, PILOT or ADVISORY; omit for the current mode
+        """
+        name = name.strip().upper()
+        if not name:
+            advisories = cfg.ADVISOR_ENABLED
+            return True, (f'operating mode {cfg.OPERATING_MODE}: '
+                          f"advisories {'on' if advisories else 'off'}, "
+                          f"automated UNICOM "
+                          f"{'on' if cfg.UNICOM_ENABLED else 'off'}")
+        if name not in cfg.MODES:
+            return False, f'MODE: choose {", ".join(cfg.MODES)}'
+
+        cfg.OPERATING_MODE = name
+        advisories = name in (cfg.MODE_PILOT, cfg.MODE_ADVISORY)
+        unicom = name == cfg.MODE_ADVISORY
+        cfg.ADVISOR_ENABLED = advisories
+        cfg.UNICOM_ENABLED = unicom
+
+        # The pilot model owns the advisories; the FCFS model has none.
+        if isinstance(self.seq, PatternSequencer):
+            self.seq.set_advisor(advisories)
+
+        # The automated UNICOM lives on the radio layer.
+        radio = radio_layer()
+        if radio is not None:
+            radio.unicom.set_enabled(unicom)
+
+        return True, (f'operating mode set to {name}: advisories '
+                      f"{'on' if advisories else 'off'}, automated UNICOM "
+                      f"{'on' if unicom else 'off'}")
 

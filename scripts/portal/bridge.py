@@ -33,8 +33,8 @@ class PortalClient(Client):
         self.subscribe(b'ACDATA').connect(self._on_acdata, raw=True)
         self.subscribe(b'SKY_WX').connect(self._on_weather, raw=True)
         self.subscribe(b'SKY_RADIO').connect(self._on_radio, raw=True)
-        self.subscribe(b'SKY_APRON').connect(self._on_apron, raw=True)
         self.subscribe(b'SKY_SEQ').connect(self._on_sequence, raw=True)
+        self.subscribe(b'SKY_ADSB').connect(self._on_adsb, raw=True)
 
     def _on_siminfo(self, *data) -> None:
         """SIMINFO: (speed, simdt, simt, utc, ntraf, state, scenario)."""
@@ -53,11 +53,11 @@ class PortalClient(Client):
     def _on_radio(self, _action, data: dict) -> None:
         self.bridge.radio.emit(data)
 
-    def _on_apron(self, _action, data: dict) -> None:
-        self.bridge.apron.emit(data)
-
     def _on_sequence(self, _action, data: dict) -> None:
         self.bridge.sequence.emit(data)
+
+    def _on_adsb(self, _action, data: dict) -> None:
+        self.bridge.adsb.emit(data)
 
 
 class BlueSkyBridge(QObject):
@@ -67,8 +67,8 @@ class BlueSkyBridge(QObject):
     acdata = pyqtSignal(object)
     weather = pyqtSignal(object)
     radio = pyqtSignal(object)
-    apron = pyqtSignal(object)
     sequence = pyqtSignal(object)
+    adsb = pyqtSignal(object)
     echo = pyqtSignal(str)
     connected = pyqtSignal(bool)
 
@@ -81,8 +81,8 @@ class BlueSkyBridge(QObject):
         self.latest: dict[str, dict] = {}
         self.weather.connect(lambda data: self.latest.__setitem__('weather', data))
         self.radio.connect(lambda data: self.latest.__setitem__('radio', data))
-        self.apron.connect(lambda data: self.latest.__setitem__('apron', data))
         self.sequence.connect(lambda data: self.latest.__setitem__('sequence', data))
+        self.adsb.connect(lambda data: self.latest.__setitem__('adsb', data))
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._poll)
