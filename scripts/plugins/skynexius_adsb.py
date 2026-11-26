@@ -85,15 +85,26 @@ class AdsbLayer(core.Entity):
             resolved = Path(cfg.PROJECT_ROOT) / resolved
         rows = load_trace(resolved)
         lat, lon = cfg.airport_position(bs.navdb, cfg.airport())
+        elevation = cfg.airport_info().get('elevation_ft', 0.0)
         self._aircraft = arrivals_from_trace(
-            rows, lat, lon, cfg.ADSB_SEED_RADIUS_NM, cfg.ADSB_MIN_ALT_FT,
-            cfg.ADSB_MAX_ALT_FT, cfg.ADSB_MIN_SPEED_KT)
+            rows, lat, lon, cfg.ADSB_SEED_RADIUS_NM,
+            min_alt_ft=elevation + cfg.ADSB_MIN_ALT_FT,
+            max_alt_ft=elevation + cfg.ADSB_MAX_ALT_AGL_FT,
+            min_gs_kt=cfg.ADSB_MIN_SPEED_KT,
+            local_only=cfg.ADSB_LOCAL_ONLY)
         self._seeded.clear()
         self._trace_start = float(bs.sim.simt)
         self.trace_file = resolved.name
         self.mode = 'REPLAY'
         self.source = (f'trace {resolved.name}, {len(self._aircraft)} aircraft '
                        f'near {cfg.airport()}')
+        if not self._aircraft:
+            print(f'ADS-B: no local aircraft in {resolved.name}. The trace must '
+                  f'contain traffic of this field (registration callsigns, '
+                  f'within {cfg.ADSB_SEED_RADIUS_NM:.0f} nm and '
+                  f'{cfg.ADSB_MAX_ALT_AGL_FT:.0f} ft AGL); record for hours, not '
+                  f'minutes. Overflights can be included by setting '
+                  f'ADSB_LOCAL_ONLY = False.')
         bs.stack.stack('OP')          # a cold simulation must run to be fed
         return self.source
 
@@ -161,7 +172,11 @@ class AdsbLayer(core.Entity):
                 for contact in client.fetch():
                     if contact.on_ground:
                         continue
-                    if not cfg.ADSB_MIN_ALT_FT <= contact.alt_ft <= cfg.ADSB_MAX_ALT_FT:
+                    if cfg.ADSB_LOCAL_ONLY and not contact.callsign.upper().startswith('N'):
+                        continue          # not traffic of this field
+                    elevation = cfg.airport_info().get('elevation_ft', 0.0)
+                    if not (elevation + cfg.ADSB_MIN_ALT_FT <= contact.alt_ft
+                            <= elevation + cfg.ADSB_MAX_ALT_AGL_FT):
                         continue
                     if contact.gs_kt < cfg.ADSB_MIN_SPEED_KT:
                         continue

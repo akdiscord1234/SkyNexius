@@ -162,6 +162,9 @@ class ArrivalSequencer:
         self.sequence_changes = 0
         self.violations = 0
         self.uncleared = 0
+        #: Go-arounds and order promotions, comparable across algorithms.
+        self.go_arounds = 0
+        self.promotions = 0
         self._last_landing_time: float | None = None
         self._last_landing_wake = ''
         self.processing_ms = 0.0
@@ -342,6 +345,7 @@ class ArrivalSequencer:
         """Record a landing, its delay against the unimpeded ETA and violations."""
         record = self._released.pop(acid, None)
         uncleared = record is None
+        arrival = None
         if record is None:
             arrival = next((item for item in self.queue if item.acid == acid),
                            None)
@@ -363,6 +367,12 @@ class ArrivalSequencer:
             self.uncleared += 1
 
         unimpeded = record.get('unimpeded', record['eta'])
+        # A hold that ends with the landing (or with a clearance) must still be
+        # credited, otherwise the recorded holding time and the holding fuel
+        # describe two different periods.
+        if arrival is not None and arrival.holding_since is not None:
+            arrival.holding_time += max(0.0, landing_time - arrival.holding_since)
+            arrival.holding_since = None
         landing = {
             'acid': acid, 'wake': record['wake'],
             'unimpeded': round(unimpeded, 1), 'slot': round(record['slot'], 1),
@@ -378,6 +388,20 @@ class ArrivalSequencer:
         self._last_landing_time = landing_time
         self._last_landing_wake = record['wake']
         return landing
+
+    def record_go_around(self, acid: str) -> None:
+        """Count a go-around and take the aircraft out of the sequence.
+
+        Used by the tower model when an aircraft reaches the runway without a
+        clearance: it is sent around instead of landing, so a controller model
+        never produces an uncleared landing.
+        """
+        self.go_arounds += 1
+        self._released.pop(acid, None)
+        for index, arrival in enumerate(self.queue):
+            if arrival.acid == acid:
+                del self.queue[index]
+                break
 
     # ------------------------------------------------------------------
     # Results
@@ -402,6 +426,8 @@ class ArrivalSequencer:
             'sequence_changes': self.sequence_changes,
             'violations': self.violations,
             'uncleared': self.uncleared,
+            'go_arounds': self.go_arounds,
+            'promotions': self.promotions,
             'early_s': round(sum(landing['early'] for landing in self.landings), 1),
             'processing_ms': round(self.processing_ms, 4),
         }
@@ -434,6 +460,8 @@ class ArrivalSequencer:
         self.sequence_changes = 0
         self.violations = 0
         self.uncleared = 0
+        self.go_arounds = 0
+        self.promotions = 0
         self.last_wake = ''
         self.last_release_at = None
         self._last_landing_time = None

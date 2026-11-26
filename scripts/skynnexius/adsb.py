@@ -173,12 +173,18 @@ def bbox_around(lat: float, lon: float,
 def arrivals_from_trace(rows: list[dict], lat: float, lon: float,
                         radius_nm: float, min_alt_ft: float = 1200.0,
                         max_alt_ft: float = 20000.0,
-                        min_gs_kt: float = 70.0) -> list[dict]:
+                        min_gs_kt: float = 70.0,
+                        local_only: bool = False) -> list[dict]:
     """First airborne sighting of every aircraft inside a radius.
 
     This is the demand that a trace contributes to the sequencing experiment:
     one entry per aircraft, with the position, altitude, speed and track it had
     when it was first seen near the airport.
+
+    ``local_only`` keeps only aircraft with a US registration callsign (``N...``),
+    i.e. the local general-aviation traffic of a small field. Airliners inbound
+    to a nearby hub are *not* traffic of that field and must not be presented as
+    such.
     """
     dlat = radius_nm / 60.0
     dlon = dlat / max(math.cos(math.radians(lat)), 0.1)
@@ -186,6 +192,8 @@ def arrivals_from_trace(rows: list[dict], lat: float, lon: float,
     for row in sorted(rows, key=lambda item: item['time_s']):
         key = row['callsign'] or row['icao24']
         if key in seen:
+            continue
+        if local_only and not key.upper().startswith('N'):
             continue
         if not (lat - dlat <= row['lat'] <= lat + dlat
                 and lon - dlon <= row['lon'] <= lon + dlon):

@@ -139,62 +139,53 @@ check('processing time measured', metrics['processing_ms'] > 0.0,
 check('clearance call transmitted',
       any(tx.kind in ('clearance', 'landing') for tx in radio.radio.log))
 
-# --------------------------------------- rule-based sequencing (RULES)
+# --------------------------------- pilot model: VFR pattern (RULES)
 success, message = Command.cmddict['ALGO']('RULES')
 check('ALGO RULES accepted', success, f'-> {message}')
-check('algorithm switched to RULES', fcfs.algorithm == 'RULES')
+check('algorithm switched to the pilot model', fcfs.algorithm == 'RULES',
+      f'-> {type(fcfs.seq).__name__}')
+existing = bs.traf.id[0] if bs.traf.ntraf else ''
+check('pilot model has no landing clearance',
+      bool(existing) and Command.cmddict['RELEASE'](existing)[0] is False)
+
+geometry = fcfs.seq.geometry
 
 
-def spawn_inbound(acid, distance_nm, bearing, height_ft, speed_kt):
-    """Create an aircraft on a straight-in approach to the threshold."""
-    delta = distance_nm / 60.0
-    lat = thr_lat + delta * math.cos(math.radians(bearing))
-    lon = thr_lon + (delta * math.sin(math.radians(bearing))
-                     / math.cos(math.radians(thr_lat)))
-    hdg = math.degrees(math.atan2(
-        (thr_lon - lon) * math.cos(math.radians(thr_lat)),
-        thr_lat - lat)) % 360.0
-    bs.traf.cre(acid, 'A320', lat, lon, hdg, height_ft * 0.3048,
-                speed_kt * 0.514444)
-    bs.stack.stack(f'ADDWPT {acid},{thr_lat:.5f},{thr_lon:.5f}',
-                   f'LNAV {acid},ON', f'ALT {acid} {height_ft:.0f}',
-                   f'SPD {acid} {speed_kt:.0f}')
+def spawn_in_pattern(acid, index):
+    """Create an aircraft just outside the downwind leg, like a pilot joining."""
+    start = (geometry.downwind_start + geometry.left * 1.1
+             + geometry.u * (0.5 + 0.35 * index))
+    lat, lon = geometry.latlon(start)
+    join_lat, join_lon = geometry.latlon(geometry.entry_join)
+    heading = math.degrees(math.atan2(
+        (join_lon - lon) * math.cos(math.radians(lat)), join_lat - lat)) % 360.0
+    bs.traf.cre(acid, 'C172', lat, lon, heading,
+                geometry.pattern_alt_ft * 0.3048, 115 * 0.514444)
+    bs.stack.stack(f'ALT {acid} {geometry.pattern_alt_ft:.0f}',
+                   f'SPD {acid} 115')
 
 
-spawn_inbound('RUL1', 18.0, 70.0, 6000.0, 240.0)
-spawn_inbound('RUL2', 24.0, 85.0, 7000.0, 240.0)
-for _ in range(200):                    # 10 simulated seconds
+spawn_in_pattern('PAT1', 0)
+spawn_in_pattern('PAT2', 1)
+for _ in range(24000):                        # up to 1200 simulated seconds
     bs.sim.step()
-
-check('both aircraft joined the rule sequence',
-      fcfs.seq.position('RUL1') > 0 and fcfs.seq.position('RUL2') > 0,
-      f"-> {fcfs.seq.position('RUL1')}, {fcfs.seq.position('RUL2')}")
-check('the rule engine produced decisions',
-      {'RUL1', 'RUL2'} <= set(getattr(fcfs.seq, 'decisions', {})),
-      f"-> {sorted(getattr(fcfs.seq, 'decisions', {}))}")
-
-# Declared priority promotes the second aircraft (14 CFR 91.113(c))
-check('PRIORITY accepted', Command.cmddict['PRIORITY']('RUL2')[0])
-for _ in range(100):
-    bs.sim.step()
-check('priority aircraft promoted', fcfs.seq.position('RUL2') == 1,
-      f"-> position {fcfs.seq.position('RUL2')}")
-check('promotion audited',
-      any(item['rule'] == 'declare_priority' for item in fcfs.seq.audit))
-
-for _ in range(24000):                  # up to 1200 simulated seconds
-    bs.sim.step()
-    if fcfs.seq.metrics()['landed'] >= 2:
+    if fcfs.seq.metrics()['landed'] >= 1:
         break
-rule_metrics = fcfs.seq.metrics()
-check('rules landed both aircraft', rule_metrics['landed'] == 2,
-      f"-> {rule_metrics['landed']}")
-check('rule metrics reported',
-      rule_metrics['algorithm'] == 'RULES' and 'rule_firings' in rule_metrics)
-check('rule firings recorded', bool(rule_metrics['rule_firings']),
-      f"-> {rule_metrics['rule_firings']}")
-check('no separation violation under rules', rule_metrics['violations'] == 0)
-check('sequencing time measured', rule_metrics['processing_ms'] > 0.0)
+
+pattern_metrics = fcfs.seq.metrics()
+check('pilots landed in the pattern', pattern_metrics['landed'] >= 1,
+      f"-> {pattern_metrics['landed']}")
+check('no separation violation in the pattern',
+      pattern_metrics['violations'] == 0)
+check('pattern manoeuvres recorded',
+      pattern_metrics['extends'] + pattern_metrics['orbits']
+      + pattern_metrics['go_arounds'] >= 1,
+      f"-> extends {pattern_metrics['extends']}, orbits "
+      f"{pattern_metrics['orbits']}, go-arounds {pattern_metrics['go_arounds']}")
+check('pilot rules fired', bool(pattern_metrics['rule_firings']),
+      f"-> {pattern_metrics['rule_firings']}")
+check('pattern time measured', pattern_metrics['avg_pattern_s'] > 0.0,
+      f"-> {pattern_metrics['avg_pattern_s']} s")
 
 print('\nPLUGIN CHECKS', 'PASSED' if ok else 'FAILED')
 sys.exit(0 if ok else 1)

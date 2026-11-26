@@ -175,6 +175,10 @@ MAX_APPROACH_SPEED_KT = 260.0
 #: Delay above which an arrival is put into a hold instead of being slowed [s].
 HOLD_ENTER_DELAY_S = 90.0
 
+#: An arrival is also held when the speed needed to make its slot drops below
+#: the minimum approach speed, as long as it is still this far out [nm].
+HOLD_MIN_DISTANCE_NM = 3.0
+
 #: A holding arrival is released back into the approach when its delay drops
 #: below this value (hysteresis prevents hold/approach chattering) [s].
 HOLD_EXIT_DELAY_S = 30.0
@@ -220,19 +224,81 @@ RULE_FINAL_NM = 4.0
 #: is slowed down instead [s].
 RULE_OVERTAKE_MARGIN_S = 5.0
 
+# --- SkyNexius advisories (condition B of the experiment) -------------------
+
+#: Whether the advisories are given to the pilots by default.
+ADVISOR_ENABLED = False
+
+#: An advisory warns this many seconds before the required spacing is violated.
+ADVISOR_WARN_MARGIN_S = 15.0
+
 # --- Real ADS-B traffic (OpenSky Network) ----------------------------------
 
 #: Aircraft seen by ADS-B closer than this to the airport are turned into
 #: arrivals for the sequencing experiment [nm].
-ADSB_SEED_RADIUS_NM = 15.0
+ADSB_SEED_RADIUS_NM = 10.0
 
-#: Only aircraft between these altitudes and above this speed are seeded [ft, kt].
-ADSB_MIN_ALT_FT = 1200.0
-ADSB_MAX_ALT_FT = 12000.0
-ADSB_MIN_SPEED_KT = 70.0
+#: Only aircraft of the field itself are used: a US registration callsign
+#: (``N...``) and, relative to the field elevation, within this height band and
+#: above this speed [ft AGL, kt]. Airliners inbound to a nearby hub are excluded.
+ADSB_LOCAL_ONLY = True
+ADSB_MIN_ALT_FT = 300.0
+ADSB_MAX_ALT_AGL_FT = 3000.0
+ADSB_MIN_SPEED_KT = 60.0
 
 #: Aircraft type used for ADS-B contacts (the feed carries no type information).
-ADSB_DEFAULT_TYPE = 'A320'
+ADSB_DEFAULT_TYPE = 'C172'
+
+# --- VFR traffic pattern (non-towered field, pilots sequence themselves) ----
+
+#: Pattern altitude above the field elevation [ft] (AC 90-66C).
+PATTERN_ALTITUDE_AGL_FT = 1000.0
+
+#: Lateral distance of the downwind leg from the runway centreline [nm].
+PATTERN_OFFSET_NM = 0.9
+
+#: How far the downwind leg extends beyond the threshold [nm].
+PATTERN_DOWNWIND_NM = 1.4
+
+#: Final approach length, from the base turn to the threshold [nm]
+#: (a real pattern turns base about half a mile to a mile out).
+PATTERN_FINAL_NM = 0.8
+
+#: Pattern speeds. Real C172 values (Cessna 172S POH): approach 65-70 KIAS,
+#: downwind 85-95 KIAS, max flap extension 85 KIAS, stall (Vso) 40 KCAS.
+#: BlueSky's performance data has no light aircraft, so the envelope is capped
+#: by hand in the plugin (see PATTERN_ENVELOPE).
+PATTERN_SPEED_KT = 90.0          # downwind / base
+PATTERN_FINAL_SPEED_KT = 70.0    # final approach
+PATTERN_SLOW_SPEED_KT = 65.0     # following traffic ahead
+
+#: Speed envelope imposed on pattern aircraft [kt] (light-aircraft limits).
+PATTERN_ENVELOPE_KT = (55.0, 140.0)
+
+#: Speed factor per aircraft type in the pattern: a faster aircraft flies the
+#: same circuit quicker. (OpenAP has no Bonanza/Cirrus; an E190 with a factor is
+#: used as the "faster traffic" stand-in and capped to light-aircraft speeds.)
+PATTERN_SPEED_SCALE = {'C172': 1.0, 'E190': 1.35}
+
+#: Time the runway is blocked after a touchdown (rollout and vacate) [s].
+PATTERN_RUNWAY_OCCUPANCY_S = 35.0
+
+#: Minimum visual gap to the aircraft ahead on final [s].
+PATTERN_MIN_FINAL_GAP_S = 60.0
+
+#: Inside this distance on final, losing the spacing means going around [nm].
+PATTERN_GO_AROUND_NM = 0.8
+
+#: How far one "extend downwind" moves the turn point, and how long an orbit
+#: (a 360 for spacing) lasts [nm, s].
+PATTERN_EXTEND_NM = 0.6
+PATTERN_ORBIT_S = 60.0
+
+#: Radius of the orbit flown for spacing [nm].
+PATTERN_ORBIT_RADIUS_NM = 0.4
+
+#: Aircraft inside this radius of the field are in the pattern [nm].
+PATTERN_RADIUS_NM = 6.0
 
 
 def offset_to_latlon(aptlat: float, aptlon: float,
