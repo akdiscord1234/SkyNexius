@@ -5,7 +5,7 @@ simulation server together with the QtGL graphical user interface (the
 BlueSky desktop application), and feeds it a scenario with an airport and
 five aircraft flying around it.
 
-Run with:  python main.py
+Run with:  python run_skynexius_old.py
 """
 
 from __future__ import annotations
