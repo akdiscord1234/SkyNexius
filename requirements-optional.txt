@@ -1,0 +1,4 @@
+# Optional dependencies, installed only for Phase 6 (phone view).
+# The desktop application does not need them.
+fastapi>=0.115
+uvicorn>=0.30

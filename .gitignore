@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local run artifacts (never committed: reports must come from a real run)
+data/*.sqlite3
+data/*.sqlite3-*
+data/settings.json
+data/models/
+data/exports/
+
+# Datasets: TrajAir is downloaded by the user, not bundled with the project
+data/trajair/*.csv
+
+# ML artefacts
+*.joblib

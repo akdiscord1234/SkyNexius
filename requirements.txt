@@ -1,0 +1,10 @@
+# SkyNexius runtime dependencies (Python 3.13).
+# Phase 1 (engine, replay, CLI) needs numpy only.
+numpy>=2.0
+
+# Phase 2+ (PyQt6 UI, matplotlib panels).
+PyQt6>=6.7
+matplotlib>=3.8
+
+# Phase 3 (ML predictor). Added to the environment only after approval.
+scikit-learn>=1.6,<2
